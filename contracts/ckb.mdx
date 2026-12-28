@@ -79,9 +79,31 @@ A lock script that verifies secp256k1 signatures against the stealth public key 
 use ckb_std::ckb_constants::Source;
 use ckb_std::high_level::{load_script, load_tx_hash, load_witness_args};
 
-const ERROR_ARGS_LENGTH: i8 = 1;
-const ERROR_WITNESS: i8 = 2;
-const ERROR_SYSCALL: i8 = 3;
+pub const ERROR_ARGS_LENGTH: i8 = 1;
+pub const ERROR_WITNESS: i8 = 2;
+pub const ERROR_SYSCALL: i8 = 3;
+pub const ERROR_UNIMPLEMENTED_VERIFY: i8 = 4;
+
+/// Parses 53-byte stealth lock args into `(ephemeral_pubkey, pubkey_hash)`:
+/// - `[0..33]`  ephemeral_pubkey (33-byte compressed secp256k1 public key)
+/// - `[33..53]` blake160(stealth_pubkey) (20-byte hash)
+pub fn parse_stealth_args(args: &[u8]) -> Result<(&[u8], &[u8]), i8> {
+    if args.len() != 53 {
+        return Err(ERROR_ARGS_LENGTH);
+    }
+    Ok((&args[0..33], &args[33..53]))
+}
+
+/// Parses a 65-byte witness lock signature into `(r, s, v)`:
+/// - `[0..32]`  r
+/// - `[32..64]` s
+/// - `[64]`     v (recovery id)
+pub fn parse_witness_signature(sig: &[u8]) -> Result<(&[u8], &[u8], u8), i8> {
+    if sig.len() != 65 {
+        return Err(ERROR_WITNESS);
+    }
+    Ok((&sig[0..32], &sig[32..64], sig[64]))
+}
 
 pub fn program_entry() -> i8 {
     let script = match load_script() {
@@ -90,17 +112,14 @@ pub fn program_entry() -> i8 {
     };
     let args = script.args().raw_data();
 
-    // 1. Args must be exactly 53 bytes:
-    //    [0..33]  ephemeral_pubkey (33-byte compressed secp256k1 pubkey)
-    //    [33..53] blake160(stealth_pubkey) (20-byte hash)
-    if args.len() != 53 {
-        return ERROR_ARGS_LENGTH;
-    }
-
+    // 1. Parse and validate 53-byte args
     // 2. Extract the stealth pubkey hash
-    let _pubkey_hash = &args[33..53];
+    let (_ephemeral_pubkey, _pubkey_hash) = match parse_stealth_args(&args) {
+        Ok(parts) => parts,
+        Err(err) => return err,
+    };
 
-    // 3. Load signature from witness (65 bytes: r || s || v)
+    // 3. Load and parse signature from witness (65 bytes: r || s || v)
     let witness_args = match load_witness_args(0, Source::GroupInput) {
         Ok(w) => w,
         Err(_) => return ERROR_WITNESS,
@@ -109,9 +128,10 @@ pub fn program_entry() -> i8 {
         Some(sig) => sig.raw_data(),
         None => return ERROR_WITNESS,
     };
-    if signature.len() != 65 {
-        return ERROR_WITNESS;
-    }
+    let (_r, _s, _v) = match parse_witness_signature(&signature) {
+        Ok(parts) => parts,
+        Err(err) => return err,
+    };
 
     // 4. Load transaction hash as the message to verify
     let _tx_hash = match load_tx_hash() {
@@ -119,10 +139,11 @@ pub fn program_entry() -> i8 {
         Err(_) => return ERROR_SYSCALL,
     };
 
-    // 5. Recover secp256k1 public key from (tx_hash, signature)
+    // UNIMPLEMENTED in this guide example — replace before production use:
+    // 5. Recover secp256k1 public key from (_tx_hash, (_r, _s, _v))
     // 6. Compute blake160(recovered_pubkey)
-    // 7. Compare with _pubkey_hash from args (e.g. via ckb-auth / secp256k1)
-    0
+    // 7. Compare against _pubkey_hash (e.g. via ckb-auth / secp256k1)
+    ERROR_UNIMPLEMENTED_VERIFY
 }
 ```
 
@@ -249,8 +270,18 @@ use ckb_std::ckb_types::prelude::*;
 use ckb_std::error::SysError;
 use ckb_std::high_level::{load_cell_data, load_cell_type, load_script};
 
-const ERROR_DATA_LENGTH: i8 = 1;
-const ERROR_SYSCALL: i8 = 2;
+pub const ERROR_DATA_LENGTH: i8 = 1;
+pub const ERROR_SYSCALL: i8 = 2;
+
+/// Parses 66-byte name Cell data into `(spending_pubkey, viewing_pubkey)`:
+/// - `[0..33]`  spending_pubkey (33-byte compressed secp256k1 public key)
+/// - `[33..66]` viewing_pubkey  (33-byte compressed secp256k1 public key)
+pub fn parse_name_data(data: &[u8]) -> Result<(&[u8], &[u8]), i8> {
+    if data.len() != 66 {
+        return Err(ERROR_DATA_LENGTH);
+    }
+    Ok((&data[0..33], &data[33..66]))
+}
 
 pub fn program_entry() -> i8 {
     let script = match load_script() {
@@ -278,13 +309,13 @@ pub fn program_entry() -> i8 {
         match load_cell_type(i, Source::GroupOutput) {
             Ok(Some(t)) if t.as_slice() == script.as_slice() => {
                 has_output = true;
-                // Validate data is exactly 66 bytes
+                // Validate and parse 66-byte Cell data: spending_pubkey || viewing_pubkey
                 let data = match load_cell_data(i, Source::GroupOutput) {
                     Ok(data) => data,
                     Err(_) => return ERROR_SYSCALL,
                 };
-                if data.len() != 66 {
-                    return ERROR_DATA_LENGTH;
+                if let Err(err) = parse_name_data(&data) {
+                    return err;
                 }
                 break;
             }

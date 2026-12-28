@@ -1,6 +1,7 @@
 overrides:
-  # Lift axios past the SSRF advisory before @stellar/stellar-sdk ships a fix.
-  "axios@<1.20.0": ">=1.20.0"
+  # Lift axios past the SSRF and prototype-pollution advisories (GHSA-6746-99mh-37fc)
+  # before @stellar/stellar-sdk ships a fix.
+  "axios@<1.21.0": ">=1.21.0"
   # Lift follow-redirects past the credential-stripping CVEs
   # (GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c, GHSA-mrwp-f3q8-3g9p)
   # via @stellar/stellar-sdk > axios.
