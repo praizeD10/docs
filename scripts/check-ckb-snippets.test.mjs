@@ -33,3 +33,51 @@ test("check-ckb-snippets: contracts/ckb.mdx Rust fences match fixture modules ve
     assert.equal(code, fixtureSource, `fence ${i} must match ${modules[i]}.rs`);
   }
 });
+
+test("check-ckb-snippets: contracts/ckb.mdx deployment example matches pinned manifest", async () => {
+  const manifestPath = path.join(repoRoot, "scripts", "fixtures", "deployment-manifest", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const ckb = manifest.deployments.find((d) => d.chain === "ckb");
+  assert.ok(ckb, "manifest must contain a ckb deployment entry");
+
+  const stealth = ckb.contracts.find((c) => c.name === "wraith-stealth-lock");
+  const names = ckb.contracts.find((c) => c.name === "wraith-names-type");
+  assert.ok(stealth, "manifest must contain wraith-stealth-lock");
+  assert.ok(names, "manifest must contain wraith-names-type");
+
+  const mdx = normalize(await readFile(ckbMdx, "utf8"));
+  const match = mdx.match(/export const DEPLOYMENTS = \{[\s\S]*?\n\};/);
+  assert.ok(match, "contracts/ckb.mdx must contain DEPLOYMENTS example");
+  const block = match[0];
+
+  assert.equal(
+    block.match(/stealthLockCodeHash:\s*"([^"]+)"/)?.[1],
+    stealth.id,
+    "stealthLockCodeHash must match manifest",
+  );
+  assert.equal(
+    block.match(/namesTypeCodeHash:\s*"([^"]+)"/)?.[1],
+    names.id,
+    "namesTypeCodeHash must match manifest",
+  );
+  assert.equal(
+    block.match(/stealthLock:\s*\{\s*txHash:\s*"([^"]+)"/)?.[1],
+    stealth.ckb.cellDep.txHash,
+    "cellDeps.stealthLock.txHash must match manifest",
+  );
+  assert.equal(
+    Number(block.match(/stealthLock:\s*\{\s*txHash:\s*"[^"]+",\s*index:\s*(\d+)/)?.[1]),
+    stealth.ckb.cellDep.index,
+    "cellDeps.stealthLock.index must match manifest",
+  );
+  assert.equal(
+    block.match(/namesType:\s*\{\s*txHash:\s*"([^"]+)"/)?.[1],
+    names.ckb.cellDep.txHash,
+    "cellDeps.namesType.txHash must match manifest",
+  );
+  assert.equal(
+    Number(block.match(/namesType:\s*\{\s*txHash:\s*"[^"]+",\s*index:\s*(\d+)/)?.[1]),
+    names.ckb.cellDep.index,
+    "cellDeps.namesType.index must match manifest",
+  );
+});

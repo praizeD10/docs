@@ -79,7 +79,49 @@ async function main() {
     }
   }
 
-  // 3. Run cargo check --locked on the fixture crate
+  // 3. Verify DEPLOYMENTS.ckb example matches pinned deployment manifest
+  const manifestPath = path.join(repoRoot, "scripts", "fixtures", "deployment-manifest", "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const ckbDeployment = manifest.deployments.find((d: { chain: string }) => d.chain === "ckb");
+  const stealth = ckbDeployment?.contracts.find((c: { name: string }) => c.name === "wraith-stealth-lock");
+  const names = ckbDeployment?.contracts.find((c: { name: string }) => c.name === "wraith-names-type");
+  const deployMatch = normalizedMdx.match(/export const DEPLOYMENTS = \{[\s\S]*?\n\};/);
+  if (!stealth || !names || !deployMatch) {
+    errors.push("Unable to compare contracts/ckb.mdx DEPLOYMENTS block against pinned deployment manifest");
+  } else {
+    const block = deployMatch[0];
+    const checks: Array<[string, string | undefined, string]> = [
+      ["stealthLockCodeHash", block.match(/stealthLockCodeHash:\s*"([^"]+)"/)?.[1], stealth.id],
+      ["namesTypeCodeHash", block.match(/namesTypeCodeHash:\s*"([^"]+)"/)?.[1], names.id],
+      [
+        "cellDeps.stealthLock.txHash",
+        block.match(/stealthLock:\s*\{\s*txHash:\s*"([^"]+)"/)?.[1],
+        stealth.ckb.cellDep.txHash,
+      ],
+      [
+        "cellDeps.stealthLock.index",
+        block.match(/stealthLock:\s*\{\s*txHash:\s*"[^"]+",\s*index:\s*(\d+)/)?.[1],
+        String(stealth.ckb.cellDep.index),
+      ],
+      [
+        "cellDeps.namesType.txHash",
+        block.match(/namesType:\s*\{\s*txHash:\s*"([^"]+)"/)?.[1],
+        names.ckb.cellDep.txHash,
+      ],
+      [
+        "cellDeps.namesType.index",
+        block.match(/namesType:\s*\{\s*txHash:\s*"[^"]+",\s*index:\s*(\d+)/)?.[1],
+        String(names.ckb.cellDep.index),
+      ],
+    ];
+    for (const [label, actual, expected] of checks) {
+      if (actual !== expected) {
+        errors.push(`contracts/ckb.mdx ${label} (${actual ?? "missing"}) does not match manifest (${expected})`);
+      }
+    }
+  }
+
+  // 4. Run cargo check --locked on the fixture crate
   const cargoCheck = await runCargo(["check", "--locked"], fixtureDir);
   if (cargoCheck.exitCode !== 0) {
     errors.push(
@@ -87,7 +129,7 @@ async function main() {
     );
   }
 
-  // 4. Run cargo test --locked on the fixture crate
+  // 5. Run cargo test --locked on the fixture crate
   const cargoTest = await runCargo(["test", "--locked"], fixtureDir);
   if (cargoTest.exitCode !== 0) {
     errors.push(
